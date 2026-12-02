@@ -373,119 +373,35 @@ def _route(h, method, parts, q, d, db, me, ip, err, ok):
     # ---- accounts ----
     if a == "config" and method == "GET":
         return ok({"categories": CATEGORIES, "kinds": KINDS})
-    if a == "register" and method == "POST" and len(parts) == 2 and parts[1] in ("start", "verify", "resend"):
-        action = parts[1]
-        bucket = {"start": "register_start", "verify": "register_verify", "resend": "register_resend"}[action]
-        if not allowed(bucket, ip, IP_LIMITS):
-            return err("Too many requests from this network. Please wait before trying again.", 429)
-        pend = db.setdefault("pending", {})
-        now = time.time()
-        for k in [k for k, v in pend.items() if v.get("expires", 0) < now]:
-            del pend[k]
-
-        if action == "start":
-            name = clean(d.get("username")).lower()
-            pw = str(d.get("password") or "")
-            email = clean(d.get("email"), 120).lower()
-            phone = re.sub(r"[\s()-]", "", str(d.get("phone") or ""))[:16]
-            if not USERNAME.fullmatch(name):
-                return err("Username: 3–20 letters, numbers or _")
-            if len(pw) < 8 or len(pw) > 100:
-                return err("Password must be 8–100 characters")
-            if not EMAIL_RE.fullmatch(email):
-                return err("Enter a valid email address")
-            if phone and not PHONE_RE.fullmatch(phone):
-                return err("If you add a phone number, include the country code, for example +91 98765 43210")
-            if name in db["users"]:
-                return err("That username is taken")
-            if any(u.get("email") == email for u in db["users"].values()):
-                return err("That email is already used by another account")
-            if phone and any(u.get("phone") == phone for u in db["users"].values()):
-                return err("That phone number is already used by another account")
-            minor = age_is_under_18(d.get("dob"))
-            if minor is None:
-                return err("Please enter your date of birth")
-            salt, hp = hash_pw(pw)
-            code, osalt = otp_code(), secrets.token_hex(16)
-            try:
-                send_email_code(email, code)
-            except RuntimeError as exc:
-                return err(str(exc), 503)
-            pend[name] = {
-                "username": name, "name": clean(d.get("name"), 40) or name,
-                "salt": salt, "hash": hp, "email": email, "phone": phone, "minor": minor,
-                "domain": clean(d.get("domain"), 60), "skills": tags(d.get("skills")),
-                "interests": tags(d.get("interests")), "bio": clean(d.get("bio"), 200),
-                "college": clean(d.get("college"), 80),
-                "dm": d.get("dm") if d.get("dm") in ("off", "friends") else "open",
-                "osalt": osalt, "email_hash": otp_hash(code, osalt),
-                "tries": 0, "total_tries": 0, "expires": now + OTP_MINUTES * 60,
-                "last_sent": now, "sent_times": [now]
-            }
-            save(db)
-            out = {"sent": True, "minutes": OTP_MINUTES, "username": name, "email": email}
-            if OTP_DEV:
-                out["dev_code"] = code
-            return ok(out)
-
+    if a == "register" and method == "POST" and len(parts) == 1:
+        if not allowed("register_start", ip, IP_LIMITS):
+            return err("Too many registration attempts from this network. Please wait and try again.", 429)
         name = clean(d.get("username")).lower()
-        pending = pend.get(name)
-        if not pending:
-            return err("No sign-up is waiting for that username. Start again.", 404)
-        if pending.get("expires", 0) < now:
-            del pend[name]
-            save(db)
-            return err("Your code has expired. Start registration again.", 410)
-
-        if action == "resend":
-            email = clean(d.get("email"), 120).lower()
-            if not email or not hmac.compare_digest(email, pending.get("email", "")):
-                return err("We couldn't match that pending sign-up. Start again.", 404)
-            if now - float(pending.get("last_sent", 0)) < OTP_RESEND_COOLDOWN:
-                wait = max(1, int(OTP_RESEND_COOLDOWN - (now - float(pending.get("last_sent", 0)))))
-                return err(f"Please wait {wait} seconds before requesting another code.", 429)
-            sent = [t for t in pending.get("sent_times", []) if now - t < 86400]
-            if sum(1 for t in sent if now - t < 3600) >= OTP_RESENDS_PER_HOUR or len(sent) >= OTP_RESENDS_PER_DAY:
-                return err("You've requested too many codes. Please try again later.", 429)
-            code = otp_code()
-            try:
-                send_email_code(email, code)
-            except RuntimeError as exc:
-                return err(str(exc), 503)
-            pending["osalt"] = secrets.token_hex(16)
-            pending["email_hash"] = otp_hash(code, pending["osalt"])
-            pending["tries"] = 0
-            pending["last_sent"] = now
-            pending["sent_times"] = sent + [now]
-            pending["expires"] = now + OTP_MINUTES * 60
-            save(db)
-            out = {"sent": True, "minutes": OTP_MINUTES, "email": email}
-            if OTP_DEV:
-                out["dev_code"] = code
-            return ok(out)
-
-        if pending.get("tries", 0) >= OTP_TRIES or pending.get("total_tries", 0) >= OTP_TOTAL_TRIES:
-            del pend[name]
-            save(db)
-            return err("Too many wrong codes. Please start registration again.", 429)
-        code = re.sub(r"\D", "", str(d.get("email_code") or ""))
-        good = len(code) == 6 and hmac.compare_digest(otp_hash(code, pending["osalt"]), pending["email_hash"])
-        if not good:
-            pending["tries"] = pending.get("tries", 0) + 1
-            pending["total_tries"] = pending.get("total_tries", 0) + 1
-            save(db)
-            return err("The email code is incorrect. Check your inbox and try again.", 400)
-        if name in db["users"] or any(u.get("email") == pending["email"] for u in db["users"].values()):
-            del pend[name]
-            save(db)
-            return err("This account is already taken. Start again.", 409)
-        del pend[name]
+        pw = str(d.get("password") or "")
+        email = clean(d.get("email"), 120).lower()
+        if not USERNAME.fullmatch(name):
+            return err("Username: 3–20 letters, numbers or _")
+        if len(pw) < 8 or len(pw) > 100:
+            return err("Password must be 8–100 characters")
+        if email and not EMAIL_RE.fullmatch(email):
+            return err("Enter a valid email address or leave it blank")
+        if name in db["users"]:
+            return err("That username is taken")
+        if email and any(u.get("email") == email for u in db["users"].values()):
+            return err("That email is already used by another account")
+        minor = age_is_under_18(d.get("dob"))
+        if minor is None:
+            return err("Please enter your date of birth")
+        salt, hp = hash_pw(pw)
         db["users"][name] = {
-            "username": name, "name": pending["name"], "salt": pending["salt"], "hash": pending["hash"],
-            "joined": time.strftime("%Y-%m-%d"), "domain": pending["domain"], "skills": pending["skills"],
-            "interests": pending["interests"], "bio": pending["bio"], "college": pending["college"],
-            "dm": pending["dm"], "blocked": [], "groups": [], "friends": [], "incoming": [], "outgoing": [],
-            "minor": pending["minor"], "email": pending["email"], "phone": pending.get("phone", "")
+            "username": name, "name": clean(d.get("name"), 40) or name,
+            "salt": salt, "hash": hp, "email": email, "phone": "",
+            "minor": minor, "joined": time.strftime("%Y-%m-%d"),
+            "domain": clean(d.get("domain"), 60), "skills": tags(d.get("skills")),
+            "interests": tags(d.get("interests")), "bio": clean(d.get("bio"), 200),
+            "college": clean(d.get("college"), 80),
+            "dm": d.get("dm") if d.get("dm") in ("off", "friends") else "open",
+            "blocked": [], "groups": [], "friends": [], "incoming": [], "outgoing": []
         }
         join_college(db, db["users"][name])
         token = new_session(db, name)
