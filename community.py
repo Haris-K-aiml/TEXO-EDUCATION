@@ -35,7 +35,7 @@ LIMITS = {          # (max, seconds) per user
 IP_LIMITS = {
     "admin": (int(os.environ.get("TEXO_ADMIN_TRIES", "30")), 600),
     "login": (12, 600),
-    "register_start": (int(os.environ.get("TEXO_SIGNUPS_PER_HOUR", "5")), 3600),
+    "register_start": (int(os.environ.get("TEXO_SIGNUPS_PER_HOUR", "20")), 3600),
     "register_verify": (20, 600),
     "register_resend": (3, 900),
 }   # independent per-visitor limits
@@ -342,7 +342,7 @@ def handle(h, method, path):
     q = {k: v[0] for k, v in parse_qs(urlparse(h.path).query).items()}
     ip = h.client_address[0]
     if os.environ.get("TEXO_BEHIND_PROXY") == "1":
-        forwarded = h.headers.get("X-Forwarded-For", "").split(",")[-1].strip()
+        forwarded = h.headers.get("X-Forwarded-For", "").split(",")[0].strip()
         if forwarded:
             try:
                 import ipaddress
