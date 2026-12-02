@@ -1,0 +1,16 @@
+# Runs TEXO in the background and restarts it after a crash or reboot.
+[Unit]
+Description=TEXO Learning
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=texo
+WorkingDirectory=/opt/texo
+EnvironmentFile=/etc/texo/texo.env
+ExecStart=/usr/bin/python3 -u server.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

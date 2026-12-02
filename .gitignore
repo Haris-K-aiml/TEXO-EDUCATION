@@ -1,0 +1,15 @@
+# personal data (never publish)
+backups/
+community/
+*.corrupt
+*.corrupt-*
+# secrets and local settings
+.env
+*.env
+texo.env
+# PC-specific helpers and caches
+restart-server.ps1
+check-admin-key.ps1
+__pycache__/
+*.pyc
+node_modules/

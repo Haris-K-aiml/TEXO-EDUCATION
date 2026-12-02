@@ -1,0 +1,11 @@
+# Caddy gives TEXO a free HTTPS certificate and forwards visitors to the app.
+# Replace the domain with yours (e.g. texo.yourdomain.com) and point its DNS A record to the server's public IP.
+your-domain.example {
+	encode gzip
+	# moderator tools are never reachable from the internet, even with the key
+	@admin path /api/c/admin/*
+	respond @admin 404
+	reverse_proxy 127.0.0.1:8765 {
+		header_up X-Forwarded-For {remote_host}
+	}
+}
