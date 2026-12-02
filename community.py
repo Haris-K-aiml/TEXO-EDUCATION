@@ -342,7 +342,7 @@ def handle(h, method, path):
     q = {k: v[0] for k, v in parse_qs(urlparse(h.path).query).items()}
     ip = h.client_address[0]
     if os.environ.get("TEXO_BEHIND_PROXY") == "1":
-        forwarded = h.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+        forwarded = h.headers.get("X-Forwarded-For", "").split(",")[-1].strip()
         if forwarded:
             try:
                 import ipaddress
