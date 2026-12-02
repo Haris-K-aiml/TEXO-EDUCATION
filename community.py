@@ -387,7 +387,7 @@ def _route(h, method, parts, q, d, db, me, ip, err, ok):
             name = clean(d.get("username")).lower()
             pw = str(d.get("password") or "")
             email = clean(d.get("email"), 120).lower()
-            phone = re.sub(r"[\s()\\-]", "", str(d.get("phone") or ""))[:16]
+            phone = re.sub(r"[\s()-]", "", str(d.get("phone") or ""))[:16]
             if not USERNAME.fullmatch(name):
                 return err("Username: 3–20 letters, numbers or _")
             if len(pw) < 8 or len(pw) > 100:
