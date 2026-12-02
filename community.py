@@ -979,8 +979,14 @@ def managed(h, method, path):
         me = me_of(h, db)
     # everyone can use TEXO's AI: signed-in students per account, visitors per network address (smaller limit)
     ip = h.client_address[0]
-    if os.environ.get("TEXO_BEHIND_PROXY") == "1" and ip in ("127.0.0.1", "::1") and h.headers.get("X-Forwarded-For"):
-        ip = h.headers.get("X-Forwarded-For").split(",")[0].strip()[:64]
+    if os.environ.get("TEXO_BEHIND_PROXY") == "1":
+        forwarded = h.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+        if forwarded:
+            try:
+                import ipaddress
+                ip = str(ipaddress.ip_address(forwarded))
+            except ValueError:
+                pass
     who = "user:" + me["username"] if me else "ip:" + hashlib.sha256(ip.encode()).hexdigest()[:16]
     today = time.strftime("%Y-%m-%d")
     with lock:
