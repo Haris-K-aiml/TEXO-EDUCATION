@@ -75,17 +75,18 @@ test("subscription card: sign-in prompt when signed out; trial offer once; days 
   const trial = run("subscriptionCard()"); assert.match(trial, /Signed in/); assert.ok(!/Start 14-day free trial|Free trial · 3 days/.test(trial));    // no plan text in Settings any more
 });
 
-test("AI is locked on the free plan and open on trial/Pro; sync buttons appear only on trial/Pro; API keys are never synced", async () => {
+test("AI: a signed-in student needs no key; signed out needs their own; sync only when signed in; API keys never synced", () => {
   const withKey = { ...profile }; const t = make("2026-11-30T10:00:00", { profile: withKey, settings: { mode: "auto", preferred: "groq", providers: { groq: { key: "SECRET-KEY-123", model: "llama-3.3-70b-versatile", enabled: true } } } }, { ...all, admin: true, fetch: async () => { throw new Error("no network"); } });
-  assert.equal(t.run("aiAllowed()"), false);
-  await assert.rejects(t.run("orchestrate('hi', { forceAgent: 'tutor', mode: 'auto', web: false, history: [] })"), /free trial and TEXO Pro/);
-  t.run("localStorage.setItem(CT, 'tok'); CC.user = { username: 'a_b', name: 'A', college: '', domain: '', skills: [], interests: [], bio: '', dm: 'open', friends: [], stats: {}, plan: { id: 'free', label: 'Free plan', until: 0, trial_used: false } }");
-  assert.ok(!/Back up now/.test(t.run("subscriptionCard()")));
-  t.run("CC.user.plan = { id: 'trial', label: 'Free trial', until: Math.floor(Date.now() / 1000) + 86400, trial_used: true }");
-  assert.equal(t.run("aiAllowed()"), true); assert.match(t.run("subscriptionCard()"), /Back up now/);
-  assert.equal(JSON.parse(t.run("JSON.stringify(syncCopy().settings.providers)")).groq.key, "");                  // keys stripped from the copy
-  assert.ok(!t.run("JSON.stringify(syncCopy())").includes("SECRET-KEY-123"));
-  assert.ok(t.run("JSON.stringify(S)").includes("SECRET-KEY-123"));                                                  // still kept on this device
+  assert.equal(t.run("aiAllowed()"), true);                                              // own key present: allowed
+  t.run("S.settings.providers.groq.key = ''");
+  assert.equal(t.run("aiAllowed()"), false);                                             // signed out, no key: locked
+  assert.match(t.run("AI_LOCK_MSG"), /Sign in to your TEXO account/);
+  t.run("localStorage.setItem(CT, 'tok'); CC.user = { username: 'a_b', name: 'A', college: '', domain: '', skills: [], interests: [], bio: '', dm: 'open', friends: [], stats: {} }");
+  assert.equal(t.run("aiAllowed()"), true);                                              // signed in: no key needed
+  t.run("S.settings.providers.groq.key = 'SECRET-KEY-123'");
+  assert.ok(!t.run("JSON.stringify(syncCopy())").includes("SECRET-KEY-123"));           // keys never synced
+  assert.ok(t.run("JSON.stringify(S)").includes("SECRET-KEY-123"));                      // still kept on this device
+  assert.match(t.run("subscriptionCard()"), /Back up now/);                              // sync is available to every signed-in student
 });
 
 test("managed AI: used only for trial/Pro students without their own key; the browser never holds a provider key for it", () => {
@@ -100,13 +101,13 @@ test("managed AI: used only for trial/Pro students without their own key; the br
   run("CC.managed = { available: false, allowed: true }"); assert.deepEqual([...JSON.parse(run("JSON.stringify(connectedProviders())"))], []);   // not set up on this server
 });
 
-test("automatic sync: asks before overwriting newer cloud data; never runs on the free plan; restore marks the device as up to date", () => {
+test("automatic sync: asks before overwriting newer cloud data; runs only for signed-in students", () => {
   const { run } = make("2026-11-30T10:00:00", { profile }, { ...all, admin: true });
   assert.equal(run("syncNeedsChoice(1000, 900)"), true); assert.equal(run("syncNeedsChoice(900, 900)"), false); assert.equal(run("syncNeedsChoice(0, 0)"), false); assert.equal(run("syncNeedsChoice(1000, undefined)"), true);
-  run("localStorage.setItem(CT, 'tok'); CC.user = { username: 'a_b', name: 'A', college: '', domain: '', skills: [], interests: [], bio: '', dm: 'open', friends: [], stats: {}, plan: { id: 'free', label: 'Free plan', until: 0, trial_used: false } }");
-  run("scheduleAutoSync()"); assert.equal(run("AUTO.timer"), null);                    // free: nothing scheduled
-  run("CC.user.plan = { id: 'trial', label: 'Free trial', until: Math.floor(Date.now() / 1000) + 86400, trial_used: true }; AUTO.conflict = true");
-  assert.match(run("subscriptionCard()"), /Choose which copy to keep/); assert.match(run("subscriptionCard()"), /Use the cloud copy/);
+  run("scheduleAutoSync()"); assert.equal(run("AUTO.timer"), null);                                  // signed out: nothing scheduled
+  run("localStorage.setItem(CT, 'tok'); CC.user = { username: 'a_b', name: 'A', college: '', domain: '', skills: [], interests: [], bio: '', dm: 'open', friends: [], stats: {} }");
+  run("scheduleAutoSync()"); assert.notEqual(run("AUTO.timer"), null);                              // signed in: scheduled
+  run("AUTO.conflict = true"); assert.match(run("subscriptionCard()"), /Choose which copy to keep/); assert.match(run("subscriptionCard()"), /Use the cloud copy/);
   run("AUTO.conflict = false"); assert.ok(!/Choose which copy to keep/.test(run("subscriptionCard()")));
 });
 

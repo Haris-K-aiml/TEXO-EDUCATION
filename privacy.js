@@ -21,8 +21,8 @@ PAGES.privacy = () => `${head("Privacy", "Privacy notice", "")}
       <li><b>Verification codes:</b> a 6-digit code is sent by email and by SMS. Codes are stored only as one-way hashes and expire after 10 minutes. After five wrong attempts the sign-up must be started again.</li>
       <li><b>Community:</b> posts, comments, messages, group chats, friend requests and your friends list. Anyone signed in can see your public profile details.</li>
       <li><b>Classes:</b> if you join a class, your teacher sees only the four progress numbers you choose to share. You can stop sharing at any time.</li>
-      <li><b>Cloud backup:</b> a copy of your study data, sent only when you press Back up or when automatic backup is on for a paid or trial plan. API keys are never included.</li>
-      <li><b>Plan and usage:</b> your plan, trial dates and a daily count of AI messages, so limits can be applied.</li>
+      <li><b>Cloud backup:</b> a copy of your study data, sent only when you press Back up or when automatic backup is on. API keys are never included.</li>
+      <li><b>Usage:</b> a daily count of AI messages for each account, so fair limits can be applied.</li>
     </ul>
     <p>Moderators can see reported posts and messages, and student accounts with their college and post count. They use this only to keep the Community safe.</p></section>
 

@@ -35,6 +35,7 @@ LIMITS = {          # (max, seconds) per user
 IP_LIMITS = {"admin": (int(os.environ.get("TEXO_ADMIN_TRIES", "30")), 600), "login": (12, 600), "register": (int(os.environ.get("TEXO_SIGNUPS_PER_HOUR", "5")), 3600)}   # per network address
 _hits = {}
 MAX_BODY = 64 * 1024
+SYNC_MAX = 6 * 1024 * 1024          # a student's whole TEXO data, without AI keys
 
 
 def clean(v, limit=200):
@@ -166,21 +167,6 @@ def public_user(u):
             "interests": u.get("interests", []), "bio": u.get("bio", ""), "joined": u["joined"], "dm": u.get("dm", "open")}
 
 
-TRIAL_DAYS = 14
-SYNC_MAX = 6 * 1024 * 1024          # a student's whole TEXO data, without AI keys
-PLANS = {"free": "Free", "trial": "Free trial", "pro": "TEXO Pro"}
-
-
-def plan_of(u):
-    """The student's plan. A trial ends by itself; a trial can only be started once per account."""
-    now = time.time()
-    if u.get("plan") == "pro" and (not u.get("plan_until") or u["plan_until"] > now):
-        return {"id": "pro", "label": PLANS["pro"], "until": u.get("plan_until", 0)}
-    if u.get("trial_until") and u["trial_until"] > now:
-        return {"id": "trial", "label": PLANS["trial"], "until": u["trial_until"]}
-    return {"id": "free", "label": PLANS["free"], "until": 0, "trial_used": bool(u.get("trial_until"))}
-
-
 def num_in(v, lo, hi):
     try:
         x = float(v)
@@ -275,7 +261,6 @@ def own_user(u, db):
     helpful = sum(1 for p in db["posts"] if p["by"] != u["username"] for c in p["comments"]
                   if c["by"] == u["username"] and len(c["body"]) >= 20 and any(x != u["username"] for x in c["likes"]))
     out["blocked"] = u.get("blocked", [])
-    out["plan"] = plan_of(u)
     out["role"] = u.get("role", "student")
     out["minor"] = bool(u.get("minor"))
     out["email"] = u.get("email", ""); out["phone_last4"] = (u.get("phone") or "")[-4:]
@@ -482,12 +467,6 @@ def _route(h, method, parts, q, d, db, me, ip, err, ok):
         if method == "POST" and d.get("request_teacher") is False:
             me["teacher_request"] = False
             save(db); return ok(own_user(me, db))
-        if method == "POST" and d.get("start_trial") is True:    # subscription: one free trial per account
-            pl = plan_of(me)
-            if pl["id"] != "free" or me.get("trial_until"):
-                return err("The free trial is already used on this account." if pl["id"] == "free" else "You already have an active plan.", 409)
-            me["trial_until"] = time.time() + TRIAL_DAYS * 86400
-            save(db); return ok(own_user(me, db))
         if method == "POST":
             me["name"] = clean(d.get("name"), 40) or me["name"]; me["domain"] = clean(d.get("domain"), 60)
             me["skills"] = tags(d.get("skills")); me["interests"] = tags(d.get("interests")); me["bio"] = clean(d.get("bio"), 200)
@@ -514,12 +493,10 @@ def _route(h, method, parts, q, d, db, me, ip, err, ok):
                     g["members"].remove(u)
             db["groups"] = [g for g in db["groups"] if g["members"]]            # a group nobody belongs to any more disappears
             save(db); return ok()
-    # ---- cloud sync (trial and Pro only) ----
+    # ---- cloud sync (any signed-in account) ----
     if a == "sync":
         if not me:
             return err("Please sign in", 401)
-        if plan_of(me)["id"] == "free":
-            return err("Cloud sync is part of TEXO Pro. Start your free trial in Settings → Subscription.", 402)
         if method == "GET":
             rec = db.setdefault("sync", {}).get(me["username"])
             return ok({"at": rec["at"], "data": rec["data"]} if rec else {"at": 0, "data": None})
@@ -904,11 +881,11 @@ def _route(h, method, parts, q, d, db, me, ip, err, ok):
     return None
 
 
-# ---------- managed AI: TEXO's own key, used only by trial and Pro students, with a daily limit ----------
+# ---------- managed AI: TEXO's own key for every signed-in student, with a daily limit ----------
 MANAGED_KEY = os.environ.get("TEXO_MANAGED_GROQ_KEY", "").strip()          # set this on the server only; never sent to browsers
 MANAGED_MODEL = os.environ.get("TEXO_MANAGED_MODEL", "allam-2-7b")
 MANAGED_MODELS = {MANAGED_MODEL}
-MANAGED_DAILY = {"trial": int(os.environ.get("TEXO_MANAGED_DAILY_TRIAL", "20")), "pro": int(os.environ.get("TEXO_MANAGED_DAILY_PRO", "200"))}
+MANAGED_DAILY_LIMIT = int(os.environ.get("TEXO_MANAGED_DAILY", "30"))      # AI messages per student per day
 MANAGED_MAX_TOKENS = 2048
 
 
@@ -921,16 +898,13 @@ def managed(h, method, path):
         me = me_of(h, db)
     if not me:
         h.send_json({"error": {"message": "Sign in to your TEXO account to use managed AI."}}, 401); return True
-    pl = plan_of(me)["id"]
     today = time.strftime("%Y-%m-%d")
     with lock:
         db = load()
         used = db.get("managed", {}).get(me["username"], {}).get(today, 0)
-    limit = MANAGED_DAILY.get(pl, 0)
+    limit = MANAGED_DAILY_LIMIT
     if path == "/api/managed/status":
-        h.send_json({"available": bool(MANAGED_KEY), "allowed": pl in MANAGED_DAILY, "used": used, "limit": limit, "model": MANAGED_MODEL}); return True
-    if pl not in MANAGED_DAILY:
-        h.send_json({"error": {"message": "Managed AI is part of the free trial and TEXO Pro."}}, 402); return True
+        h.send_json({"available": bool(MANAGED_KEY), "allowed": True, "used": used, "limit": limit, "model": MANAGED_MODEL}); return True
     if not MANAGED_KEY:
         h.send_json({"error": {"message": "Managed AI is not set up on this TEXO server yet. Add your own free AI key in Settings for now."}}, 503); return True
     if used >= limit:

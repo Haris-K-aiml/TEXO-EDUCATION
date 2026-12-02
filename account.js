@@ -66,32 +66,16 @@ Object.assign(SUBMIT, {
   }, "Password changed ✓").then(() => { if (route() === "settings") render(); })
 });
 
-/* ---------- subscription (plans and free trial; payments are not connected yet) ---------- */
-function subscriptionCard() {
-  const u = CC.user, signed = !!localStorage.getItem(CT);
-  if (!signed || !u) return `<section class="card subcard"><h3>Subscription</h3><p class="small muted">Sign in to your TEXO account to see your plan and start your free trial.</p><a class="btn" href="#/community" data-act="cTab" data-v="me">Sign in or create account</a></section>`;
-  const p = u.plan || { id: "free", label: "Free" }, days = p.until ? Math.max(0, Math.ceil((p.until * 1000 - Date.now()) / 864e5)) : 0;   // the server sends seconds
-  
-  const status = p.id === "pro" ? `<span class="pill ok">TEXO Pro</span>` : p.id === "trial" ? `<span class="pill">Free trial · ${days} day${days === 1 ? "" : "s"} left</span>` : `<span class="pill">Free plan</span>`;
-  const trialBtn = p.id === "free" && !p.trial_used ? `<button class="btn" data-act="subTrial">Start 14-day free trial</button>` : p.id === "free" ? `<small class="muted">Your free trial has been used on this account.</small>` : "";
-  return `<section class="card subcard"><div class="row between wrap"><h3>Subscription</h3>${status}</div>
-    <ul class="list small"><li>✓ Free: study planner, notes, syllabus tools, interview practice, community and offline tools</li>
-      <li>⭐ <b>TEXO Pro</b> (coming soon): managed AI included, cloud sync across devices, detailed resume and placement reports, unlimited practice tests, and priority support</li></ul>
-    <div class="row gap wrap">${trialBtn}<button class="btn ghost" disabled title="Payments are not connected yet">Upgrade to Pro — coming soon</button></div>
-    <small class="muted">No payment is taken during the trial. Payments will be added once a payment provider is connected.</small></section>`;
-}
+/* ---------- account card (subscriptions removed) ---------- */
+function subscriptionCard() { return ""; }   // replaced below by the account card
 const _acctCards = accountCards;
 accountCards = function () { return subscriptionCard() + _acctCards(); };
-ACT.subTrial = () => cdo(async () => { CC.user = await capi("POST", "me", { start_trial: true }); toast("Your 14-day free trial has started 🎉"); });
 
-/* ---------- plan gates: AI and cloud sync are part of the trial and TEXO Pro ---------- */
-function currentPlanId() {
-  const p = CC.user?.plan; if (!p || !localStorage.getItem(CT)) return "free";
-  if (p.until && p.until * 1000 < Date.now()) return "free";
-  return p.id === "pro" || p.id === "trial" ? p.id : "free";
-}
-const aiAllowed = () => currentPlanId() !== "free";
-const AI_LOCK_MSG = "AI features are part of the free trial and TEXO Pro. Start your 14-day free trial in Settings → Subscription (you need a TEXO account).";
+/* ---------- AI and sync access: a signed-in student needs no key of their own; anyone can use their own free key ---------- */
+const AI_LOCK_MSG = "Sign in to your TEXO account to use AI — no key needed. Or add your own free AI key in Settings.";
+function hasOwnAiKey() { return Object.values(S.settings?.providers || {}).some(p => p && p.key && String(p.key).trim()); }
+function currentPlanId() { return localStorage.getItem(CT) ? "member" : "free"; }
+function aiAllowed() { return !!localStorage.getItem(CT) || hasOwnAiKey(); }
 // keep the plan up to date when the app opens (a signed-in student)
 setTimeout(() => { if (localStorage.getItem(CT) && typeof capi === "function") capi("GET", "me").then(u => { CC.user = u; if (route() === "settings") render(); }).catch(() => { }); }, 0);
 setTimeout(() => { if (localStorage.getItem(CT)) fetch("/api/managed/status", { headers: { "X-Community-Token": localStorage.getItem(CT) } }).then(r => r.ok ? r.json() : null).then(m => { CC.managed = m; }).catch(() => { }); }, 0);

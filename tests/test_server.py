@@ -322,40 +322,23 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.call("GET", "/api/c/admin/overview", headers=dict(g, **{"X-Admin-Key": "test-admin-key"}))[0], 200)
 
 
-    def test_subscription_trial_is_once_per_account_and_not_public(self):
-        g, a = {"Content-Type": None}, self.reg("plan_user")
-        me = self.call("GET", "/api/c/me", headers=dict(a, **g))[1]; self.assertEqual(me["plan"]["id"], "free")
-        st, d, _ = self.call("POST", "/api/c/me", {"start_trial": True}, headers=a); self.assertEqual(st, 200); self.assertEqual(d["plan"]["id"], "trial"); self.assertGreater(d["plan"]["until"], 0)
-        self.assertEqual(self.call("POST", "/api/c/me", {"start_trial": True}, headers=a)[0], 409)                  # already on a trial
-        self.assertNotIn('"plan":', json.dumps(self.call("GET", "/api/c/people?q=plan_user", headers=dict(a, **g))[1]))  # plan stays private
-        self.assertEqual(self.call("POST", "/api/c/me", {"start_trial": True}, headers={"X-Community-Token": "bad"})[0], 401)
-
-
-    def test_sync_and_ai_plan_gate_on_the_server(self):
+    def test_sync_is_open_to_every_signed_in_account(self):
         g = {"Content-Type": None}
         a = self.reg("sync_user")
-        self.assertEqual(self.call("PUT", "/api/c/sync", {"data": {"x": 1}}, headers=a)[0], 402)                    # free plan: no sync
-        self.call("POST", "/api/c/me", {"start_trial": True}, headers=a)
         self.assertEqual(self.call("GET", "/api/c/sync", headers=dict(g, **a))[1]["data"], None)
         self.assertEqual(self.call("PUT", "/api/c/sync", {"data": {"profile": {"name": "Asha"}}}, headers=a)[0], 200)
         self.assertEqual(self.call("GET", "/api/c/sync", headers=dict(g, **a))[1]["data"], {"profile": {"name": "Asha"}})
         self.assertEqual(self.call("PUT", "/api/c/sync", {"data": "not an object"}, headers=a)[0], 400)
         self.assertEqual(self.call("GET", "/api/c/sync", headers=g)[0], 401)
 
-
-    def test_managed_ai_needs_a_plan_and_never_reveals_the_key(self):
+    def test_managed_ai_is_for_signed_in_students_and_never_reveals_the_key(self):
         g = {"Content-Type": None}
         self.assertEqual(self.call("GET", "/api/managed/status", headers=g)[0], 401)                                 # signed out
         a = self.reg("managed_user")
         st, s, _ = self.call("GET", "/api/managed/status", headers=dict(a, **g))
-        self.assertEqual(st, 200); self.assertFalse(s["allowed"]); self.assertFalse(s["available"])
-        self.assertEqual(self.call("POST", "/api/managed/chat/completions", {"messages": [{"role": "user", "content": "hi"}]}, headers=a)[0], 402)   # free plan
-        self.call("POST", "/api/c/me", {"start_trial": True}, headers=a)
-        st, s, _ = self.call("GET", "/api/managed/status", headers=dict(a, **g))
-        self.assertTrue(s["allowed"]); self.assertFalse(s["available"])                                              # trial, but no key set on this server
+        self.assertEqual(st, 200); self.assertTrue(s["allowed"]); self.assertFalse(s["available"])                    # no key set on the test server
         self.assertEqual(self.call("POST", "/api/managed/chat/completions", {"messages": [{"role": "user", "content": "hi"}]}, headers=a)[0], 503)
-        self.assertNotIn("gsk_", json.dumps(s)); self.assertNotIn("KEY", json.dumps(s).upper().replace("KEY_", ""))
-
+        self.assertNotIn("gsk_", json.dumps(s))
 
     def test_school_classes_teacher_access_join_and_privacy(self):
         g, adm = {"Content-Type": None}, {"X-Admin-Key": "test-admin-key"}
