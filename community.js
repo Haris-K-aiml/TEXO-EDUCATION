@@ -64,24 +64,18 @@ const tagPills = a => (a || []).map(t => `<span class="pill">${esc(t)}</span>`).
 const maskEmail = e => String(e || "").replace(/^(.).*(@.*)$/, "$1•••$2");
 const maskPhone = p => "•••• " + String(p || "").slice(-4);
 function authPanel() {
-  if (CC.pending) return `<section class="card authcard"><h3>Check your email</h3>
-    <p class="small muted">We sent a 6-digit verification code to <b>${esc(maskEmail(CC.pending.email))}</b>. It expires in 10 minutes. Check your Spam folder if you don't see it.</p>
-    <form data-submit="cVerify" class="stack"><label class="field">Email verification code<input name="email_code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="one-time-code"></label>
-      ${CC.err ? `<p class="warn" role="alert">${esc(CC.err)}</p>` : ""}
-      <div class="row gap wrap"><button class="btn">Verify and create account</button><button type="button" class="btn ghost" data-act="cResend">Resend code</button><button type="button" class="btn ghost" data-act="cAuthBack">Start again</button></div></form></section>`;
   const reg = CC.authMode === "register", p = S.profile;
-  return `<section class="card authcard"><div class="authhead"><span class="av big">${reg ? "✨" : "👋"}</span><div><h3>${reg ? "Create your TEXO account" : "Welcome back"}</h3><p class="muted small">${reg ? "Verify your email with a one-time code to create your account." : "Sign in with your ID and password."}</p></div></div>
+  return `<section class="card authcard"><div class="authhead"><span class="av big">${reg ? "✨" : "👋"}</span><div><h3>${reg ? "Create your TEXO account" : "Welcome back"}</h3><p class="muted small">${reg ? "Register with a username and password. No phone number or OTP required." : "Sign in with your ID and password."}</p></div></div>
     <form data-submit="cAuth" class="stack"><label class="field">Your ID (username)<input name="username" required minlength="3" maxlength="20" pattern="[A-Za-z0-9_]+" autocomplete="username" placeholder="letters, numbers, _"></label>
       <label class="field">Password<input type="password" name="password" required minlength="8" maxlength="100" autocomplete="${reg ? "new-password" : "current-password"}" placeholder="at least 8 characters"></label>
       ${reg ? `<label class="field">Display name<input name="name" maxlength="40" value="${esc(p.name)}"></label>
-        <label class="field">Email<input type="email" name="email" required maxlength="120" autocomplete="email" placeholder="you@example.com"></label>
-        <label class="field">Phone (optional)<input type="tel" name="phone" maxlength="16" autocomplete="tel" placeholder="+91 98765 43210"></label>
+        <label class="field">Email (optional)<input type="email" name="email" maxlength="120" autocomplete="email" placeholder="you@example.com"></label>
         <label class="field">Date of birth <small class="muted">— used only to check whether a parent's agreement is needed</small><input type="date" name="dob" required></label>
         <label class="field">${isSchool() ? "School" : "College"} <small class="muted">— you'll join your ${isSchool() ? "school" : "college"} group automatically</small><input name="college" list="collegeList" maxlength="80" value="${esc(p.college)}" placeholder="${isSchool() ? "e.g. Government Higher Secondary School, Salem" : "Start typing, e.g. Anna University"}" autocomplete="off"></label>
         <label class="field">Course / domain<input name="domain" maxlength="60" placeholder="e.g. Computer Science, Class 11 PCM"></label><label class="field">Skills (comma separated)<input name="skills" placeholder="python, web, maths"></label><label class="field">Interests<input name="interests" placeholder="ai, hackathons, robotics"></label>
         <label class="field">Who can message you?<select name="dm"><option value="open">Everyone</option><option value="friends">Friends only</option><option value="off">No one</option></select></label>` : ""}
       ${CC.err ? `<p class="warn" role="alert">${esc(CC.err)}</p>` : ""}
-      <div class="row gap"><button class="btn">${reg ? "Send codes" : "Sign in"}</button><button type="button" class="btn ghost" data-act="cAuthMode">${reg ? "I have an account" : "Create an account"}</button></div></form></section>`;
+      <div class="row gap"><button class="btn">${reg ? "Create account" : "Sign in"}</button><button type="button" class="btn ghost" data-act="cAuthMode">${reg ? "I already have an account" : "Create an account"}</button></div></form></section>`;
 }
 const postCard = (p, full) => `<article class="card post"><div class="posthead"><span class="av">${initial(p.name)}</span><div><b><a href="#/community" data-act="cWho" data-u="${esc(p.by)}">${esc(p.name)}</a></b> <span class="muted small">@${esc(p.by)} · ${ago(p.time)}</span><div class="small muted">${esc(KINDS[p.kind] || p.kind)} · ${esc(CATS[p.cat] || p.cat)}</div></div></div>
   <h3><a href="#/community" data-act="cOpen" data-id="${p.id}">${esc(p.title)}</a></h3><p class="${full ? "" : "clamp"}">${esc(p.body).replace(/\n/g, "<br>")}</p>${tagPills(p.tags)}
@@ -190,19 +184,12 @@ Object.assign(SUBMIT, {
   cAuth: f => cdo(async () => {
     const d = Object.fromEntries(new FormData(f)), reg = CC.authMode === "register";
     if (reg) {
-      const body = { username: d.username, password: d.password, name: d.name, email: d.email, phone: d.phone || "", dob: d.dob, college: d.college, domain: d.domain, skills: d.skills, interests: d.interests, dm: d.dm };
-      await capi("POST", "register/start", body);
-      CC.pending = { username: String(d.username).toLowerCase(), email: d.email, password: undefined };
-      toast("Verification code sent — check your email ✓");
+      const r = await capi("POST", "register", { username: d.username, password: d.password, name: d.name, email: d.email || "", dob: d.dob, college: d.college, domain: d.domain, skills: d.skills, interests: d.interests, dm: d.dm });
+      localStorage.setItem(CT, r.token); CC.user = r.user; CC.authMode = "login"; CC.tab = "feed"; await cLoad("feed");
       return;
     }
     const r = await capi("POST", "login", { username: d.username, password: d.password }); localStorage.setItem(CT, r.token); CC.user = r.user; CC.tab = "feed"; await cLoad("feed");
-  }, ""),
-  cVerify: f => cdo(async () => {
-    const d = Object.fromEntries(new FormData(f));
-    const r = await capi("POST", "register/verify", { username: CC.pending.username, email_code: d.email_code });
-    localStorage.setItem(CT, r.token); CC.user = r.user; CC.pending = null; CC.authMode = "login"; CC.tab = "feed"; await cLoad("feed");
-  }, "Welcome! 🎉"),
+  }, "Welcome to TEXO! 🎉"),
   cPost: f => cdo(async () => { const d = Object.fromEntries(new FormData(f)); await capi("POST", "posts", { ...d, group: CC.group }); CC.compose = false; await cLoad("feed"); }, "Posted ✓"),
   cComment: f => cdo(async () => { const body = new FormData(f).get("body"); CC.open = await capi("POST", `posts/${f.dataset.id}/comment`, { body }); await cLoad(); }, "Comment added ✓"),
   cGroup: f => cdo(async () => { await capi("POST", "groups", Object.fromEntries(new FormData(f))); await cLoad("groups"); }, "Group created ✓"),
