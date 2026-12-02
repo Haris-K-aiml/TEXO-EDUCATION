@@ -331,13 +331,15 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.call("PUT", "/api/c/sync", {"data": "not an object"}, headers=a)[0], 400)
         self.assertEqual(self.call("GET", "/api/c/sync", headers=g)[0], 401)
 
-    def test_managed_ai_is_for_signed_in_students_and_never_reveals_the_key(self):
+    def test_managed_ai_is_open_to_everyone_with_limits_and_never_reveals_the_key(self):
         g = {"Content-Type": None}
-        self.assertEqual(self.call("GET", "/api/managed/status", headers=g)[0], 401)                                 # signed out
+        st, v, _ = self.call("GET", "/api/managed/status", headers=g)                                              # visitors get a status too
+        self.assertEqual(st, 200); self.assertEqual(v["limit"], 10); self.assertFalse(v["available"])
         a = self.reg("managed_user")
         st, s, _ = self.call("GET", "/api/managed/status", headers=dict(a, **g))
-        self.assertEqual(st, 200); self.assertTrue(s["allowed"]); self.assertFalse(s["available"])                    # no key set on the test server
-        self.assertEqual(self.call("POST", "/api/managed/chat/completions", {"messages": [{"role": "user", "content": "hi"}]}, headers=a)[0], 503)
+        self.assertEqual(st, 200); self.assertEqual(s["limit"], 30); self.assertFalse(s["available"])                # signed-in students get more
+        self.assertEqual(self.call("POST", "/api/managed/chat/completions", {"messages": [{"role": "user", "content": "hi"}]}, headers=a)[0], 503)   # no key on the test server
+        self.assertEqual(self.call("POST", "/api/managed/chat/completions", {"messages": [{"role": "user", "content": "hi"}]})[0], 503)
         self.assertNotIn("gsk_", json.dumps(s))
 
     def test_school_classes_teacher_access_join_and_privacy(self):

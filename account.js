@@ -72,13 +72,13 @@ const _acctCards = accountCards;
 accountCards = function () { return subscriptionCard() + _acctCards(); };
 
 /* ---------- AI and sync access: a signed-in student needs no key of their own; anyone can use their own free key ---------- */
-const AI_LOCK_MSG = "Sign in to your TEXO account to use AI — no key needed. Or add your own free AI key in Settings.";
+const AI_LOCK_MSG = "AI is not available right now. Please try again later.";
 function hasOwnAiKey() { return Object.values(S.settings?.providers || {}).some(p => p && p.key && String(p.key).trim()); }
 function currentPlanId() { return localStorage.getItem(CT) ? "member" : "free"; }
-function aiAllowed() { return !!localStorage.getItem(CT) || hasOwnAiKey(); }
+function aiAllowed() { return true; }                       // the host's key on the server powers AI for everyone; the server applies the daily limits
 // keep the plan up to date when the app opens (a signed-in student)
 setTimeout(() => { if (localStorage.getItem(CT) && typeof capi === "function") capi("GET", "me").then(u => { CC.user = u; if (route() === "settings") render(); }).catch(() => { }); }, 0);
-setTimeout(() => { if (localStorage.getItem(CT)) fetch("/api/managed/status", { headers: { "X-Community-Token": localStorage.getItem(CT) } }).then(r => r.ok ? r.json() : null).then(m => { CC.managed = m; }).catch(() => { }); }, 0);
+setTimeout(() => { fetch("/api/managed/status", { headers: localStorage.getItem(CT) ? { "X-Community-Token": localStorage.getItem(CT) } : {} }).then(r => r.ok ? r.json() : null).then(m => { if (typeof CC !== "undefined") CC.managed = m; }).catch(() => { }); }, 0);
 
 /* sync: copies your data to your TEXO account; API keys never leave the device */
 function syncCopy() {
@@ -186,4 +186,22 @@ PAGES.settings = () => {
       .replace(/<button type="button"([^>]*)>/g, (t, attrs) => `<button type="button"${attrs} disabled>`);
     return a + `<p class="small muted">Your profile is locked after saving. You can still change your semester.</p>` + locked + c;
   });
+};
+
+
+/* ---------- AI keys come only from the host (server) ---------- */
+(function clearPersonalKeys() {                 // students can no longer add keys; any saved on this device are removed
+  let changed = false;
+  for (const p of Object.values(S.settings?.providers || {})) if (p && p.key) { p.key = ""; p.enabled = false; changed = true; }
+  if (changed) localStorage.setItem(STORE, JSON.stringify(S));
+})();
+const _settingsNoKeys = PAGES.settings;
+PAGES.settings = () => {
+  const h = _settingsNoKeys(), start = h.indexOf('<section class="card"><h3>Free AI helpers</h3>');
+  if (start < 0) return h;
+  let end = h.indexOf('<section class="card"><h3>Backup', start);    // the AI card has nested sections, so cut up to the next card
+  if (end < 0) end = h.indexOf("</section>", start) + "</section>".length;
+  const m = typeof CC !== "undefined" ? CC.managed : null;
+  const note = `<section class="card"><h3>AI assistant</h3><p class="small muted">AI is provided by TEXO — there is nothing to set up and no key to enter.</p>${m ? `<p class="small">${m.available ? `Today you've used <b>${m.used}</b> of <b>${m.limit}</b> AI messages.${localStorage.getItem(CT) ? "" : " Sign in to get more."}` : "AI is not available on this server right now."}</p>` : ""}</section>`;
+  return (h.slice(0, start) + note + h.slice(end)).replace(/<label class="check"><input type="checkbox" id="incKeys"> Include API keys in the downloaded file<\/label>/, "");
 };

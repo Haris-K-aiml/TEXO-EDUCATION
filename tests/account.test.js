@@ -75,18 +75,15 @@ test("subscription card: sign-in prompt when signed out; trial offer once; days 
   const trial = run("subscriptionCard()"); assert.match(trial, /Signed in/); assert.ok(!/Start 14-day free trial|Free trial · 3 days/.test(trial));    // no plan text in Settings any more
 });
 
-test("AI: a signed-in student needs no key; signed out needs their own; sync only when signed in; API keys never synced", () => {
-  const withKey = { ...profile }; const t = make("2026-11-30T10:00:00", { profile: withKey, settings: { mode: "auto", preferred: "groq", providers: { groq: { key: "SECRET-KEY-123", model: "llama-3.3-70b-versatile", enabled: true } } } }, { ...all, admin: true, fetch: async () => { throw new Error("no network"); } });
-  assert.equal(t.run("aiAllowed()"), true);                                              // own key present: allowed
-  t.run("S.settings.providers.groq.key = ''");
-  assert.equal(t.run("aiAllowed()"), false);                                             // signed out, no key: locked
-  assert.match(t.run("AI_LOCK_MSG"), /Sign in to your TEXO account/);
-  t.run("localStorage.setItem(CT, 'tok'); CC.user = { username: 'a_b', name: 'A', college: '', domain: '', skills: [], interests: [], bio: '', dm: 'open', friends: [], stats: {} }");
-  assert.equal(t.run("aiAllowed()"), true);                                              // signed in: no key needed
-  t.run("S.settings.providers.groq.key = 'SECRET-KEY-123'");
-  assert.ok(!t.run("JSON.stringify(syncCopy())").includes("SECRET-KEY-123"));           // keys never synced
-  assert.ok(t.run("JSON.stringify(S)").includes("SECRET-KEY-123"));                      // still kept on this device
-  assert.match(t.run("subscriptionCard()"), /Back up now/);                              // sync is available to every signed-in student
+test("AI comes only from the host: open to everyone, personal keys are cleared, no key screen in Settings, keys never synced", () => {
+  const t = make("2026-11-30T10:00:00", { profile, settings: { mode: "auto", preferred: "groq", providers: { groq: { key: "SECRET-KEY-123", model: "llama-3.3-70b-versatile", enabled: true } } } }, { ...all, admin: true });
+  assert.equal(t.run("aiAllowed()"), true);                                              // no sign-in or key needed
+  assert.equal(t.run("S.settings.providers.groq.key"), "");                              // personal key removed on load
+  assert.ok(!t.run("localStorage.getItem('texo_v1')").includes("SECRET-KEY-123"));
+  const h = t.run("PAGES.settings()"); assert.ok(!/Free AI helpers|prov-list|API key/i.test(h)); assert.match(h, /AI is provided by TEXO/);
+  t.run("localStorage.setItem(CT, 'tok'); CC.user = { username: 'a_b', name: 'A', college: '', domain: '', skills: [], interests: [], bio: '', dm: 'open', friends: [], stats: {} }; S.settings.providers.groq.key = 'X-KEY-999'");
+  assert.ok(!t.run("JSON.stringify(syncCopy())").includes("X-KEY-999"));                 // keys never synced
+  t.run("CC.managed = { available: true, allowed: true }; S.settings.providers.groq.key = ''"); assert.deepEqual([...JSON.parse(t.run("JSON.stringify(connectedProviders())"))], ["groq"]);
 });
 
 test("managed AI: used only for trial/Pro students without their own key; the browser never holds a provider key for it", () => {

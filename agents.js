@@ -69,7 +69,7 @@ async function bestGeminiModel(key) {
 
 /* OpenAI-compatible providers: via server.py when TEXO is served by it, otherwise direct. */
 const viaProxy = () => location.protocol.startsWith("http");
-// "managed" = TEXO's own key on the server, for trial and Pro students who have no key of their own
+// "managed" = the host's key on the server; it powers AI for every student
 function managedActive() {
   if (typeof aiAllowed !== "function" || !aiAllowed()) return false;
   const m = typeof CC !== "undefined" ? CC.managed : null;

@@ -560,7 +560,6 @@ function checklist() {
   const steps = [
     [S.subjects.some(x => x.exam), "Add your next exam or test", "#/planner", "planTab:exams"],
     [S.tasks.some(x => x.auto), "Generate your study week", null, "genPlan"],
-    [connectedProviders().length > 0, "Connect a free AI (optional, 2 min)", "#/settings", ""],
     [S.threads.some(t => t.msgs.length), "Ask your first doubt", "#/ask", ""]
   ];
   const done = steps.filter(x => x[0]).length;
@@ -576,7 +575,7 @@ PAGES.dashboard = () => {
     <ol class="start-steps" aria-label="Getting started">
       <li class="now"><b>Tell us about you</b><small>Name, semester and daily study time</small></li>
       <li><b>Add your next exam</b><small>TEXO builds your study plan</small></li>
-      <li><b>Ask your first doubt</b><small>Works offline; add a free AI anytime</small></li>
+      <li><b>Ask your first doubt</b><small>TEXO's AI answers — nothing to set up</small></li>
     </ol>
     <div id="restoreOffer"></div>
     <form class="form" data-submit="setup">${profileFields(S.profile)}
@@ -768,7 +767,7 @@ PAGES.ask = () => {
       <details class="team"><summary>Agent team & models</summary>
         <ul class="agents">${Object.entries(AGENTS).map(([k, a]) => `<li><span class="av">${a.icon}</span><div><strong>${a.name}</strong><small class="muted">${AGENT_BLURB[k]}</small></div></li>`).join("")}</ul>
         <ul class="list">${Object.entries(PROVIDERS).map(([id, p]) => `<li><span>${p.label} <small class="muted">${p.vendor}</small></span><span class="pill ${prov.includes(id) ? "ok" : ""}">${prov.includes(id) ? "connected" : "off"}</span></li>`).join("")}</ul>
-        <p class="small muted">${!prov.length ? `No AI connected — offline mode. <a class="link" href="#/settings">Connect a free AI</a> (2 min).` : S.settings.mode === "council" ? (prov.length > 1 ? "All AIs: every connected AI answers and one combines the best parts." : "“All AIs” needs 2 or more connected AIs — using one for now.") : "One AI: TEXO picks the right helper and asks your main AI; if it fails, the next one answers."}</p>
+        <p class="small muted">${!prov.length ? `AI is not available right now — TEXO answers from its built-in tools until it is back.` : S.settings.mode === "council" ? (prov.length > 1 ? "All AIs: every connected AI answers and one combines the best parts." : "“All AIs” needs 2 or more connected AIs — using one for now.") : "One AI: TEXO picks the right helper and asks your main AI; if it fails, the next one answers."}</p>
       </details>
       <p class="tiny muted">🔒 Chats are saved only on this device. Each chat is separate — the AI only remembers the chat you're in.</p>
     </aside>
@@ -1042,7 +1041,7 @@ const ACT = {
   quizMenu: () => { if (MCQ_BANK[UI.quiz?.role]) UI.mcqRole = UI.quiz.role; UI.quiz = null; render(); },
   genMcq: async el => {
     const role = validRole(UI.mcqRole);
-    if (!connectedProviders().length) return toast("Connect a free AI in Settings → Free AI helpers to make new questions.");
+    if (!connectedProviders().length) return toast("AI is not available right now — please try again later.");
     el.disabled = true; el.textContent = "Writing questions…";
     try {
       const r = await orchestrate(`${MCQ_BANK[role].school ? `Write 8 NEW multiple-choice practice questions on ${MCQ_BANK[role].title} for a ${studentDesc()}, matching the school syllabus.` : `Write 8 NEW multiple-choice interview questions for a "${MCQ_BANK[role].title}" job, for a ${studentDesc()}.`} Each must have exactly 4 different options and exactly one correct answer, and test understanding rather than memorised definitions. Reply ONLY with a JSON array like [{"q":"question","o":["option 1","option 2","option 3","option 4"],"a":0,"e":"one-line explanation"}] where "a" is the index (0 to 3) of the correct option.`, { forceAgent: "coach", mode: "auto", web: false, history: [] });

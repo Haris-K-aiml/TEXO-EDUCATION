@@ -885,7 +885,8 @@ def _route(h, method, parts, q, d, db, me, ip, err, ok):
 MANAGED_KEY = os.environ.get("TEXO_MANAGED_GROQ_KEY", "").strip()          # set this on the server only; never sent to browsers
 MANAGED_MODEL = os.environ.get("TEXO_MANAGED_MODEL", "allam-2-7b")
 MANAGED_MODELS = {MANAGED_MODEL}
-MANAGED_DAILY_LIMIT = int(os.environ.get("TEXO_MANAGED_DAILY", "30"))      # AI messages per student per day
+MANAGED_DAILY_LIMIT = int(os.environ.get("TEXO_MANAGED_DAILY", "30"))      # AI messages per signed-in student per day
+MANAGED_VISITOR_DAILY = int(os.environ.get("TEXO_MANAGED_VISITOR_DAILY", "10"))   # per network address for people who are not signed in
 MANAGED_MAX_TOKENS = 2048
 
 
@@ -896,19 +897,22 @@ def managed(h, method, path):
     with lock:
         db = load()
         me = me_of(h, db)
-    if not me:
-        h.send_json({"error": {"message": "Sign in to your TEXO account to use managed AI."}}, 401); return True
+    # everyone can use TEXO's AI: signed-in students per account, visitors per network address (smaller limit)
+    ip = h.client_address[0]
+    if os.environ.get("TEXO_BEHIND_PROXY") == "1" and ip in ("127.0.0.1", "::1") and h.headers.get("X-Forwarded-For"):
+        ip = h.headers.get("X-Forwarded-For").split(",")[0].strip()[:64]
+    who = "user:" + me["username"] if me else "ip:" + hashlib.sha256(ip.encode()).hexdigest()[:16]
     today = time.strftime("%Y-%m-%d")
     with lock:
         db = load()
-        used = db.get("managed", {}).get(me["username"], {}).get(today, 0)
-    limit = MANAGED_DAILY_LIMIT
+        used = db.get("managed", {}).get(who, {}).get(today, 0)
+    limit = MANAGED_DAILY_LIMIT if me else MANAGED_VISITOR_DAILY
     if path == "/api/managed/status":
         h.send_json({"available": bool(MANAGED_KEY), "allowed": True, "used": used, "limit": limit, "model": MANAGED_MODEL}); return True
     if not MANAGED_KEY:
-        h.send_json({"error": {"message": "Managed AI is not set up on this TEXO server yet. Add your own free AI key in Settings for now."}}, 503); return True
+        h.send_json({"error": {"message": "AI is not set up on this TEXO server yet. Please try again later."}}, 503); return True
     if used >= limit:
-        h.send_json({"error": {"message": f"You've used today's AI messages for your plan ({limit}). Try again tomorrow."}}, 429); return True
+        h.send_json({"error": {"message": f"You've used today's AI messages ({limit})." + ("" if me else " Sign in to get more.") + " Try again tomorrow."}}, 429); return True
     if method == "GET":                                             # the model list is fixed, so the browser never sees the provider's list
         h.send_json({"data": [{"id": m} for m in sorted(MANAGED_MODELS)]}); return True
     if method == "POST":
@@ -928,8 +932,7 @@ def managed(h, method, path):
             h.send_json({"error": {"message": "Could not reach the AI service. Try again in a minute."}}, 502); return True
         if status < 300:
             with lock:                                               # count only successful answers
-                db = load(); db.setdefault("managed", {}).setdefault(me["username"], {})
-                db["managed"][me["username"]] = {today: used + 1}
+                db = load(); db.setdefault("managed", {})[who] = {today: used + 1}
                 save(db)
         h.send_response(status); h.send_header("Content-Type", "application/json; charset=utf-8"); h.send_header("Content-Length", str(len(payload))); h.send_header("Cache-Control", "no-store"); h.end_headers(); h.wfile.write(payload)
         return True

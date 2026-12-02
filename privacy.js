@@ -11,7 +11,7 @@ PAGES.privacy = () => `${head("Privacy", "Privacy notice", "")}
     <p>TEXO is run by ${esc(PRIVACY_OPERATOR)}. To ask about your data, contact ${esc(PRIVACY_CONTACT)}.</p></section>
 
   <section class="card"><h3>2. What stays on your device</h3>
-    <p>Your study data is saved in your browser on this device: your profile, exams and plan, notes, syllabus files, flashcards, quiz results, chats with the AI, your journal, and your settings. <b>This never leaves your device</b> unless you turn on cloud backup, or use an AI feature that sends a question to an AI service (see section 4). API keys you enter are kept on this device and are never uploaded to TEXO.</p>
+    <p>Your study data is saved in your browser on this device: your profile, exams and plan, notes, syllabus files, flashcards, quiz results, chats with the AI, your journal, and your settings. <b>This never leaves your device</b> unless you turn on cloud backup, or use an AI feature that sends a question to an AI service (see section 4).</p>
     <p>Clearing your browser's site data, or using <b>Settings → Erase all data on this device</b>, removes it.</p></section>
 
   <section class="card"><h3>3. What is stored on the TEXO server</h3>
@@ -22,14 +22,14 @@ PAGES.privacy = () => `${head("Privacy", "Privacy notice", "")}
       <li><b>Community:</b> posts, comments, messages, group chats, friend requests and your friends list. Anyone signed in can see your public profile details.</li>
       <li><b>Classes:</b> if you join a class, your teacher sees only the four progress numbers you choose to share. You can stop sharing at any time.</li>
       <li><b>Cloud backup:</b> a copy of your study data, sent only when you press Back up or when automatic backup is on. API keys are never included.</li>
-      <li><b>Usage:</b> a daily count of AI messages for each account, so fair limits can be applied.</li>
+      <li><b>Usage:</b> a daily count of AI messages for each account (or, if you are not signed in, for your network address stored only as a one-way hash), so fair limits can be applied.</li>
     </ul>
     <p>Moderators can see reported posts and messages, and student accounts with their college and post count. They use this only to keep the Community safe.</p></section>
 
   <section class="card"><h3>4. Third parties</h3>
     <ul class="list">
       <li><b>Email and SMS providers:</b> your email address and phone number are sent to the provider that delivers your verification codes.</li>
-      <li><b>AI services (Google Gemini, Groq, OpenRouter):</b> when you use an AI feature, your question and any file you attach (such as a photo or a syllabus) is sent to the AI service you chose. If you use your own key, the request goes straight from your browser to that service. If you use TEXO's managed AI, it goes through the TEXO server to the AI provider, and your name is not sent.</li>
+      <li><b>AI services (Google Gemini, Groq, OpenRouter):</b> when you use an AI feature, your question and any file you attach (such as a photo or a syllabus) is sent through the TEXO server to the AI provider TEXO uses. Your name is not sent. TEXO applies a daily limit on AI messages.</li>
       <li><b>Picture maker:</b> your description is sent to a free online picture service through the TEXO server. Do not put personal details in it.</li>
       <li><b>Search and video links:</b> opening these links takes you to those websites, which have their own privacy policies.</li>
     </ul>
