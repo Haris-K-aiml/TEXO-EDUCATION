@@ -3,7 +3,7 @@
 Standard library only. Data lives in community/community.json on the machine running server.py.
 Safety: PBKDF2 password hashes, hashed session tokens, per-user and per-IP rate limits, duplicate/link spam checks,
 3-reports-hide rule, optional admin key, DMs only when the receiver allows them (and never when blocked).
-No email, phone or real name is collected. Handler glue lives in server.py (`handle`).
+Email is collected for account verification; phone is optional. No real name is required. Handler glue lives in server.py (`handle`).
 """
 import hashlib
 import hmac
@@ -32,7 +32,13 @@ USERNAME = re.compile(r"[a-z0-9_]{3,20}")
 ID = re.compile(r"[a-f0-9]{16}")
 LIMITS = {          # (max, seconds) per user
     "post": (8, 3600), "comment": (30, 3600), "dm": (60, 3600), "group": (5, 86400), "report": (20, 3600), "like": (200, 3600), "room": (30, 60), "friend": (40, 3600)}
-IP_LIMITS = {"admin": (int(os.environ.get("TEXO_ADMIN_TRIES", "30")), 600), "login": (12, 600), "register": (int(os.environ.get("TEXO_SIGNUPS_PER_HOUR", "5")), 3600)}   # per network address
+IP_LIMITS = {
+    "admin": (int(os.environ.get("TEXO_ADMIN_TRIES", "30")), 600),
+    "login": (12, 600),
+    "register_start": (int(os.environ.get("TEXO_SIGNUPS_PER_HOUR", "20")), 3600),
+    "register_verify": (20, 600),
+    "register_resend": (3, 900),
+}   # independent per-visitor limits
 _hits = {}
 MAX_BODY = 64 * 1024
 SYNC_MAX = 6 * 1024 * 1024          # a student's whole TEXO data, without AI keys
@@ -197,7 +203,11 @@ def db_name(u):
 
 OTP_MINUTES = 10
 OTP_TRIES = 5
-OTP_DEV = os.environ.get("TEXO_OTP_DEV") == "1"          # test machine only: codes are printed and returned
+OTP_TOTAL_TRIES = 10
+OTP_RESEND_COOLDOWN = 60
+OTP_RESENDS_PER_HOUR = 5
+OTP_RESENDS_PER_DAY = 10
+OTP_DEV = os.environ.get("TEXO_OTP_DEV") == "1"          # local testing only; never enable in production
 EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 PHONE_RE = re.compile(r"\+\d{10,15}")
 
@@ -210,26 +220,37 @@ def otp_hash(code, salt):
     return hashlib.sha256((salt + str(code)).encode()).hexdigest()
 
 
-def send_code(channel, to, code):
-    """Sends a verification code. Real sending needs the provider settings in the server's private file."""
+def send_email_code(to, code):
+    """Send OTP using Resend HTTPS API (port 443; works on Render Free)."""
     if OTP_DEV:
-        print(f"[TEXO test] {channel} code for {to}: {code}", flush=True)
+        print(f"[TEXO test] email code for {to}: {code}", flush=True)
         return
-    if channel == "email":
-        import smtplib
-        from email.message import EmailMessage
-        host = os.environ.get("TEXO_SMTP_HOST", ""); user = os.environ.get("TEXO_SMTP_USER", ""); pw = os.environ.get("TEXO_SMTP_PASS", "")
-        if not host or not user or not pw:
-            raise RuntimeError("Email verification is not set up on this server yet.")
-        msg = EmailMessage(); msg["Subject"] = "Your TEXO Learning code"; msg["From"] = os.environ.get("TEXO_SMTP_FROM", user); msg["To"] = to
-        msg.set_content(f"Your TEXO Learning verification code is {code}. It expires in {OTP_MINUTES} minutes. If you did not ask for it, ignore this email.")
-        try:
-            with smtplib.SMTP(host, int(os.environ.get("TEXO_SMTP_PORT", "587")), timeout=20) as smtp:
-                smtp.starttls(); smtp.login(user, pw); smtp.send_message(msg)
-        except Exception:
-            raise RuntimeError("The verification email could not be sent. Try again in a few minutes.")
-        return
-    raise RuntimeError("Phone (SMS) verification is not set up on this server yet.")
+    api_key = os.environ.get("RESEND_API_KEY", "").strip()
+    sender = os.environ.get("RESEND_FROM", "").strip()
+    if not api_key or not sender:
+        raise RuntimeError("Email verification is not configured. Please contact the TEXO administrator.")
+    payload = {
+        "from": sender,
+        "to": [to],
+        "subject": "Your TEXO Learning verification code",
+        "text": f"Your TEXO Learning verification code is {code}. It expires in {OTP_MINUTES} minutes. If you did not request it, ignore this email.",
+        "html": f"<p>Your TEXO Learning verification code is:</p><p style='font-size:28px;font-weight:bold;letter-spacing:5px'>{code}</p><p>This code expires in {OTP_MINUTES} minutes. If you did not request it, ignore this email.</p>"
+    }
+    request = Request(
+        "https://api.resend.com/emails",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Authorization": "Bearer " + api_key, "Content-Type": "application/json", "User-Agent": "TEXO-Learning/1.0"},
+        method="POST"
+    )
+    try:
+        with urlopen(request, timeout=20) as response:
+            result = json.loads(response.read(65536) or b"{}")
+            if not (200 <= response.status < 300) or not result.get("id"):
+                raise RuntimeError("Email provider did not accept the message.")
+    except HTTPError:
+        raise RuntimeError("The verification email could not be sent. Check your verified sender domain and try again.") from None
+    except (URLError, TimeoutError, OSError, ValueError):
+        raise RuntimeError("The verification email service is temporarily unavailable. Try again shortly.") from None
 
 
 RELATIONS = {"Mother", "Father", "Guardian", "Other family member"}
@@ -320,8 +341,14 @@ def handle(h, method, path):
     parts = path[len("/api/c/"):].strip("/").split("/")
     q = {k: v[0] for k, v in parse_qs(urlparse(h.path).query).items()}
     ip = h.client_address[0]
-    if os.environ.get("TEXO_BEHIND_PROXY") == "1" and ip in ("127.0.0.1", "::1") and h.headers.get("X-Forwarded-For"):
-        ip = h.headers.get("X-Forwarded-For").split(",")[0].strip()[:64]     # the real visitor behind the local proxy
+    if os.environ.get("TEXO_BEHIND_PROXY") == "1":
+        forwarded = h.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+        if forwarded:
+            try:
+                import ipaddress
+                ip = str(ipaddress.ip_address(forwarded))
+            except ValueError:
+                pass
     err = lambda m, c=400: h.send_json({"error": m}, c) or True
     ok = lambda o=None, c=200: h.send_json(o if o is not None else {"ok": True}, c) or True
     data = {} if method in ("GET", "DELETE") else body_json(h, SYNC_MAX if parts[0] == "sync" else None)
@@ -346,70 +373,123 @@ def _route(h, method, parts, q, d, db, me, ip, err, ok):
     # ---- accounts ----
     if a == "config" and method == "GET":
         return ok({"categories": CATEGORIES, "kinds": KINDS})
-    if a == "register" and method == "POST" and parts[1:] in (["start"], ["verify"]):
-        if not allowed("register", ip, IP_LIMITS):
-            return err("Too many sign-ups from this network. Try again later.", 429)
+    if a == "register" and method == "POST" and len(parts) == 2 and parts[1] in ("start", "verify", "resend"):
+        action = parts[1]
+        bucket = {"start": "register_start", "verify": "register_verify", "resend": "register_resend"}[action]
+        if not allowed(bucket, ip, IP_LIMITS):
+            return err("Too many requests from this network. Please wait before trying again.", 429)
         pend = db.setdefault("pending", {})
-        for k in [k for k, v in pend.items() if v["expires"] < time.time()]:
+        now = time.time()
+        for k in [k for k, v in pend.items() if v.get("expires", 0) < now]:
             del pend[k]
-        if parts[1] == "start":
-            name = clean(d.get("username")).lower(); pw = str(d.get("password") or "")
-            email = clean(d.get("email"), 120).lower(); phone = re.sub(r"[ \-()]", "", str(d.get("phone") or ""))[:16]
+
+        if action == "start":
+            name = clean(d.get("username")).lower()
+            pw = str(d.get("password") or "")
+            email = clean(d.get("email"), 120).lower()
+            phone = re.sub(r"[\s()-]", "", str(d.get("phone") or ""))[:16]
             if not USERNAME.fullmatch(name):
                 return err("Username: 3–20 letters, numbers or _")
             if len(pw) < 8 or len(pw) > 100:
                 return err("Password must be 8–100 characters")
             if not EMAIL_RE.fullmatch(email):
                 return err("Enter a valid email address")
-            if not PHONE_RE.fullmatch(phone):
-                return err("Enter a valid phone number with country code, for example +91 98765 43210")
+            if phone and not PHONE_RE.fullmatch(phone):
+                return err("If you add a phone number, include the country code, for example +91 98765 43210")
             if name in db["users"]:
                 return err("That username is taken")
             if any(u.get("email") == email for u in db["users"].values()):
                 return err("That email is already used by another account")
-            if any(u.get("phone") == phone for u in db["users"].values()):
+            if phone and any(u.get("phone") == phone for u in db["users"].values()):
                 return err("That phone number is already used by another account")
             minor = age_is_under_18(d.get("dob"))
             if minor is None:
-                return err("Please enter your date of birth (YYYY-MM-DD)")
+                return err("Please enter your date of birth")
             salt, hp = hash_pw(pw)
-            code_e, code_p = otp_code(), otp_code(); osalt = secrets.token_hex(8)
+            code, osalt = otp_code(), secrets.token_hex(16)
             try:
-                send_code("email", email, code_e)
-                send_code("sms", phone, code_p)
-            except RuntimeError as e:
-                return err(str(e), 503)
-            pend[name] = {"username": name, "name": clean(d.get("name"), 40) or name, "salt": salt, "hash": hp, "email": email, "phone": phone, "minor": minor,
-                          "domain": clean(d.get("domain"), 60), "skills": tags(d.get("skills")), "interests": tags(d.get("interests")), "bio": clean(d.get("bio"), 200),
-                          "college": clean(d.get("college"), 80), "dm": d.get("dm") if d.get("dm") in ("off", "friends") else "open",
-                          "osalt": osalt, "email_hash": otp_hash(code_e, osalt), "phone_hash": otp_hash(code_p, osalt), "tries": 0, "expires": time.time() + OTP_MINUTES * 60}
+                send_email_code(email, code)
+            except RuntimeError as exc:
+                return err(str(exc), 503)
+            pend[name] = {
+                "username": name, "name": clean(d.get("name"), 40) or name,
+                "salt": salt, "hash": hp, "email": email, "phone": phone, "minor": minor,
+                "domain": clean(d.get("domain"), 60), "skills": tags(d.get("skills")),
+                "interests": tags(d.get("interests")), "bio": clean(d.get("bio"), 200),
+                "college": clean(d.get("college"), 80),
+                "dm": d.get("dm") if d.get("dm") in ("off", "friends") else "open",
+                "osalt": osalt, "email_hash": otp_hash(code, osalt),
+                "tries": 0, "total_tries": 0, "expires": now + OTP_MINUTES * 60,
+                "last_sent": now, "sent_times": [now]
+            }
             save(db)
-            out = {"sent": True, "minutes": OTP_MINUTES, "username": name}
+            out = {"sent": True, "minutes": OTP_MINUTES, "username": name, "email": email}
             if OTP_DEV:
-                out["dev_codes"] = {"email": code_e, "phone": code_p}          # only on a test machine
+                out["dev_code"] = code
             return ok(out)
-        # verify both codes
-        name = clean(d.get("username")).lower(); p = pend.get(name)
-        if not p:
+
+        name = clean(d.get("username")).lower()
+        pending = pend.get(name)
+        if not pending:
             return err("No sign-up is waiting for that username. Start again.", 404)
-        if p["tries"] >= OTP_TRIES:
-            del pend[name]; save(db)
-            return err("Too many wrong codes. Please start again.", 429)
-        ce = re.sub(r"\D", "", str(d.get("email_code") or "")); cp = re.sub(r"\D", "", str(d.get("phone_code") or ""))
-        good = hmac.compare_digest(otp_hash(ce, p["osalt"]), p["email_hash"]) and hmac.compare_digest(otp_hash(cp, p["osalt"]), p["phone_hash"])
+        if pending.get("expires", 0) < now:
+            del pend[name]
+            save(db)
+            return err("Your code has expired. Start registration again.", 410)
+
+        if action == "resend":
+            email = clean(d.get("email"), 120).lower()
+            if not email or not hmac.compare_digest(email, pending.get("email", "")):
+                return err("We couldn't match that pending sign-up. Start again.", 404)
+            if now - float(pending.get("last_sent", 0)) < OTP_RESEND_COOLDOWN:
+                wait = max(1, int(OTP_RESEND_COOLDOWN - (now - float(pending.get("last_sent", 0)))))
+                return err(f"Please wait {wait} seconds before requesting another code.", 429)
+            sent = [t for t in pending.get("sent_times", []) if now - t < 86400]
+            if sum(1 for t in sent if now - t < 3600) >= OTP_RESENDS_PER_HOUR or len(sent) >= OTP_RESENDS_PER_DAY:
+                return err("You've requested too many codes. Please try again later.", 429)
+            code = otp_code()
+            try:
+                send_email_code(email, code)
+            except RuntimeError as exc:
+                return err(str(exc), 503)
+            pending["osalt"] = secrets.token_hex(16)
+            pending["email_hash"] = otp_hash(code, pending["osalt"])
+            pending["tries"] = 0
+            pending["last_sent"] = now
+            pending["sent_times"] = sent + [now]
+            pending["expires"] = now + OTP_MINUTES * 60
+            save(db)
+            out = {"sent": True, "minutes": OTP_MINUTES, "email": email}
+            if OTP_DEV:
+                out["dev_code"] = code
+            return ok(out)
+
+        if pending.get("tries", 0) >= OTP_TRIES or pending.get("total_tries", 0) >= OTP_TOTAL_TRIES:
+            del pend[name]
+            save(db)
+            return err("Too many wrong codes. Please start registration again.", 429)
+        code = re.sub(r"\D", "", str(d.get("email_code") or ""))
+        good = len(code) == 6 and hmac.compare_digest(otp_hash(code, pending["osalt"]), pending["email_hash"])
         if not good:
-            p["tries"] += 1; save(db)
-            return err("One of the codes is wrong. Check your email and SMS and try again.", 400)
-        if name in db["users"] or any(u.get("email") == p["email"] for u in db["users"].values()) or any(u.get("phone") == p["phone"] for u in db["users"].values()):
-            del pend[name]; save(db)
+            pending["tries"] = pending.get("tries", 0) + 1
+            pending["total_tries"] = pending.get("total_tries", 0) + 1
+            save(db)
+            return err("The email code is incorrect. Check your inbox and try again.", 400)
+        if name in db["users"] or any(u.get("email") == pending["email"] for u in db["users"].values()):
+            del pend[name]
+            save(db)
             return err("This account is already taken. Start again.", 409)
         del pend[name]
-        db["users"][name] = {"username": name, "name": p["name"], "salt": p["salt"], "hash": p["hash"], "joined": time.strftime("%Y-%m-%d"),
-                             "domain": p["domain"], "skills": p["skills"], "interests": p["interests"], "bio": p["bio"], "college": p["college"],
-                             "dm": p["dm"], "blocked": [], "groups": [], "friends": [], "incoming": [], "outgoing": [], "minor": p["minor"],
-                             "email": p["email"], "phone": p["phone"]}
+        db["users"][name] = {
+            "username": name, "name": pending["name"], "salt": pending["salt"], "hash": pending["hash"],
+            "joined": time.strftime("%Y-%m-%d"), "domain": pending["domain"], "skills": pending["skills"],
+            "interests": pending["interests"], "bio": pending["bio"], "college": pending["college"],
+            "dm": pending["dm"], "blocked": [], "groups": [], "friends": [], "incoming": [], "outgoing": [],
+            "minor": pending["minor"], "email": pending["email"], "phone": pending.get("phone", "")
+        }
         join_college(db, db["users"][name])
-        token = new_session(db, name); save(db)
+        token = new_session(db, name)
+        save(db)
         return ok({"token": token, "user": own_user(db["users"][name], db)}, 201)
     if a == "consent":
         if not me:
@@ -899,8 +979,14 @@ def managed(h, method, path):
         me = me_of(h, db)
     # everyone can use TEXO's AI: signed-in students per account, visitors per network address (smaller limit)
     ip = h.client_address[0]
-    if os.environ.get("TEXO_BEHIND_PROXY") == "1" and ip in ("127.0.0.1", "::1") and h.headers.get("X-Forwarded-For"):
-        ip = h.headers.get("X-Forwarded-For").split(",")[0].strip()[:64]
+    if os.environ.get("TEXO_BEHIND_PROXY") == "1":
+        forwarded = h.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+        if forwarded:
+            try:
+                import ipaddress
+                ip = str(ipaddress.ip_address(forwarded))
+            except ValueError:
+                pass
     who = "user:" + me["username"] if me else "ip:" + hashlib.sha256(ip.encode()).hexdigest()[:16]
     today = time.strftime("%Y-%m-%d")
     with lock:
