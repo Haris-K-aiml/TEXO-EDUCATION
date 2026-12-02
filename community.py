@@ -208,8 +208,8 @@ OTP_RESEND_COOLDOWN = 60
 OTP_RESENDS_PER_HOUR = 5
 OTP_RESENDS_PER_DAY = 10
 OTP_DEV = os.environ.get("TEXO_OTP_DEV") == "1"          # local testing only; never enable in production
-EMAIL_RE = re.compile(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+")
-PHONE_RE = re.compile(r"\\+\\d{10,15}")
+EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+PHONE_RE = re.compile(r"\+\d{10,15}")
 
 
 def otp_code():
@@ -468,7 +468,7 @@ def _route(h, method, parts, q, d, db, me, ip, err, ok):
             del pend[name]
             save(db)
             return err("Too many wrong codes. Please start registration again.", 429)
-        code = re.sub(r"\\D", "", str(d.get("email_code") or ""))
+        code = re.sub(r"\D", "", str(d.get("email_code") or ""))
         good = len(code) == 6 and hmac.compare_digest(otp_hash(code, pending["osalt"]), pending["email_hash"])
         if not good:
             pending["tries"] = pending.get("tries", 0) + 1
